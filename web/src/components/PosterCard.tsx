@@ -49,6 +49,13 @@ function drawPoster(canvas: HTMLCanvasElement, d: PosterDraft) {
     if (layout === 'clean_frame') {
       ctx.fillStyle = d.color
       ctx.fillRect(0, 0, W, 8)
+      if (!d.bgUrl && d.headline) {
+        ctx.fillStyle = 'rgba(255,255,255,0.7)'
+        ctx.font = '600 36px Inter, system-ui, sans-serif'
+        ctx.textAlign = 'center'
+        wrapText(ctx, d.headline, W / 2, H / 2, W - 160, 46)
+        ctx.textAlign = 'left'
+      }
       drawLogo()
       return
     }
@@ -210,7 +217,7 @@ async function generateWithProgress(draftId: string, threadId: string) {
 
   upsertPosterDraft(draftId, { needCf: false, busy: true, err: null })
   try {
-    const cleanPrompt = `${d.prompt}, clean minimal composition, open negative space, strictly no text, no words, no letters, no typography, no labels, no watermark`
+    const cleanPrompt = `${d.prompt}, minimalist studio background, clean flat graphic`
     const r = await generateImage(cleanPrompt)
     const done = Date.now()
     upsertPosterDraft(draftId, { bgUrl: r.dataUrl, usedModel: r.model, busy: false })
