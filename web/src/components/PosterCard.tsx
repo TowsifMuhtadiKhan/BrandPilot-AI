@@ -1,0 +1,508 @@
+import { useEffect, useRef, useState } from 'react'
+import { BookmarkCheck, BookmarkPlus, Download, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Upload, X } from 'lucide-react'
+import { nanoid } from 'nanoid'
+import type { Card } from '@/ai/cards'
+import { generateImage, routeProvider } from '@/ai/router'
+import { useProviders } from '@/ai/providers'
+import { useApp, type PosterDraft } from '@/store/useApp'
+import { QuickConnectCard } from './ProvidersPanel'
+import { VoiceTextarea } from './VoiceTextarea'
+
+const input = 'w-full rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs outline-none focus:border-muted'
+const btn = 'inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg disabled:opacity-40'
+const ghost = 'inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-bubble disabled:opacity-40'
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number) {
+  const words = text.split(/\s+/)
+  let line = ''
+  let cy = y
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, x, cy)
+      line = w
+      cy += lineH
+    } else line = test
+  }
+  if (line) ctx.fillText(line, x, cy)
+  return cy + lineH
+}
+
+function drawPoster(canvas: HTMLCanvasElement, d: PosterDraft) {
+  const ctx = canvas.getContext('2d')!
+  const W = canvas.width
+  const H = canvas.height
+  const layout = d.layout ?? 'bold_bottom'
+
+  const drawLogo = () => {
+    if (!d.logoUrl) return
+    const logo = new Image()
+    logo.onload = () => {
+      const max = 128
+      const scale = Math.min(max / logo.width, max / logo.height, 1)
+      ctx.drawImage(logo, 56, 48, logo.width * scale, logo.height * scale)
+    }
+    logo.src = d.logoUrl
+  }
+
+  const drawOverlay = () => {
+    if (layout === 'clean_frame') {
+      ctx.fillStyle = d.color
+      ctx.fillRect(0, 0, W, 8)
+      drawLogo()
+      return
+    }
+
+    if (layout === 'minimal_center') {
+      ctx.fillStyle = 'rgba(0,0,0,0.48)'
+      ctx.fillRect(0, 0, W, H)
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#ffffff'
+      ctx.font = 'bold 58px Inter, system-ui, sans-serif'
+      let y = wrapText(ctx, d.headline, W / 2, H * 0.42, W - 160, 68)
+      if (d.subtext) {
+        ctx.fillStyle = 'rgba(255,255,255,0.88)'
+        ctx.font = '400 28px Inter, system-ui, sans-serif'
+        y = wrapText(ctx, d.subtext, W / 2, y + 16, W - 180, 38)
+      }
+      if (d.cta) {
+        ctx.font = '600 26px Inter, system-ui, sans-serif'
+        const bw = ctx.measureText(d.cta).width + 64
+        const by = Math.min(H - 110, y + 28)
+        ctx.fillStyle = d.color
+        ctx.beginPath()
+        ctx.roundRect((W - bw) / 2, by, bw, 56, 28)
+        ctx.fill()
+        ctx.fillStyle = '#111111'
+        ctx.fillText(d.cta, W / 2, by + 37)
+      }
+      ctx.textAlign = 'left'
+      drawLogo()
+      return
+    }
+
+    if (layout === 'top_banner') {
+      const g = ctx.createLinearGradient(0, 0, 0, H * 0.6)
+      g.addColorStop(0, 'rgba(0,0,0,0.86)')
+      g.addColorStop(1, 'rgba(0,0,0,0.05)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, W, H)
+      ctx.fillStyle = d.color
+      ctx.fillRect(0, 0, W, 10)
+      const startY = d.logoUrl ? 210 : 84
+      ctx.fillStyle = '#ffffff'
+      ctx.font = 'bold 54px Inter, system-ui, sans-serif'
+      let y = wrapText(ctx, d.headline, 64, startY, W - 128, 64)
+      if (d.subtext) {
+        ctx.fillStyle = 'rgba(255,255,255,0.88)'
+        ctx.font = '400 28px Inter, system-ui, sans-serif'
+        y = wrapText(ctx, d.subtext, 64, y + 12, W - 128, 38)
+      }
+      if (d.cta) {
+        ctx.font = '600 26px Inter, system-ui, sans-serif'
+        const bw = ctx.measureText(d.cta).width + 56
+        const by = Math.min(H - 96, y + 22)
+        ctx.fillStyle = d.color
+        ctx.beginPath()
+        ctx.roundRect(64, by, bw, 54, 27)
+        ctx.fill()
+        ctx.fillStyle = '#111111'
+        ctx.fillText(d.cta, 92, by + 36)
+      }
+      drawLogo()
+      return
+    }
+
+    // Default: bold_bottom
+    const g = ctx.createLinearGradient(0, H * 0.35, 0, H)
+    g.addColorStop(0, 'rgba(0,0,0,0.05)')
+    g.addColorStop(1, 'rgba(0,0,0,0.84)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, W, H)
+
+    ctx.fillStyle = d.color
+    ctx.fillRect(0, 0, W, 10)
+
+    ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 56px Inter, system-ui, sans-serif'
+    let y = wrapText(ctx, d.headline, 64, H - 280, W - 128, 66)
+
+    if (d.subtext) {
+      ctx.fillStyle = 'rgba(255,255,255,0.88)'
+      ctx.font = '400 28px Inter, system-ui, sans-serif'
+      y = wrapText(ctx, d.subtext, 64, y + 12, W - 128, 38)
+    }
+
+    if (d.cta) {
+      ctx.font = '600 26px Inter, system-ui, sans-serif'
+      const tw = ctx.measureText(d.cta).width
+      const bw = tw + 56
+      const bh = 56
+      const by = Math.min(H - 96, y + 20)
+      ctx.fillStyle = d.color
+      ctx.beginPath()
+      ctx.roundRect(64, by, bw, bh, 28)
+      ctx.fill()
+      ctx.fillStyle = '#111111'
+      ctx.fillText(d.cta, 92, by + 37)
+    }
+    drawLogo()
+  }
+
+  if (d.bgUrl) {
+    const img = new Image()
+    img.onload = () => {
+      ctx.clearRect(0, 0, W, H)
+      ctx.drawImage(img, 0, 0, W, H)
+      drawOverlay()
+    }
+    img.src = d.bgUrl
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, W, H)
+    grad.addColorStop(0, '#171717')
+    grad.addColorStop(1, '#262626')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, W, H)
+    drawOverlay()
+  }
+}
+
+async function generateWithProgress(draftId: string, threadId: string) {
+  const { posterDrafts, upsertPosterDraft } = useApp.getState()
+  const d = posterDrafts[draftId]
+  if (!d) return
+  const route = routeProvider('image')
+  if (!route) {
+    upsertPosterDraft(draftId, { needCf: true })
+    return
+  }
+
+  const taskId = nanoid(10)
+  const s1 = nanoid(6)
+  const s2 = nanoid(6)
+  const s3 = nanoid(6)
+  const t0 = Date.now()
+  useApp.setState((s) => ({
+    tasks: [
+      {
+        id: taskId,
+        threadId,
+        projectId: d.projectId,
+        name: `Create "${d.title}"`,
+        status: 'in_progress',
+        activeMs: 0,
+        createdAt: t0,
+        startedAt: t0,
+        runStartedAt: t0,
+        steps: [
+          { id: s1, title: d.logoUrl ? 'Prepare prompt & attached logo' : 'Prepare image prompt', prompt: d.prompt, status: 'completed', startedAt: t0, endedAt: t0 },
+          { id: s2, title: `Generate visual (${route.provider})`, prompt: d.prompt, status: 'in_progress', startedAt: t0 },
+          { id: s3, title: 'Composite logo & brand overlay', prompt: '', status: 'queued' },
+        ],
+        events: [
+          { at: t0, text: `Started image generation via ${route.provider} (${route.model})` },
+        ],
+      },
+      ...s.tasks,
+    ],
+    taskPanel: { ...s.taskPanel, open: true },
+  }))
+
+  upsertPosterDraft(draftId, { needCf: false, busy: true, err: null })
+  try {
+    const cleanPrompt = `${d.prompt}, clean minimal composition, open negative space, strictly no text, no words, no letters, no typography, no labels, no watermark`
+    const r = await generateImage(cleanPrompt)
+    const done = Date.now()
+    upsertPosterDraft(draftId, { bgUrl: r.dataUrl, usedModel: r.model, busy: false })
+    useApp.setState((s) => ({
+      tasks: s.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'completed',
+              endedAt: done,
+              activeMs: done - t0,
+              runStartedAt: undefined,
+              steps: t.steps.map((st) =>
+                st.id === s2 || st.id === s3 ? { ...st, status: 'completed', endedAt: done } : st,
+              ),
+              events: [...t.events, { at: done, text: `Generated image with ${r.model} and composited brand overlay` }],
+            }
+          : t,
+      ),
+    }))
+  } catch (e) {
+    const errAt = Date.now()
+    const msg = (e as Error).message
+    upsertPosterDraft(draftId, { busy: false, err: msg })
+    useApp.setState((s) => ({
+      tasks: s.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'failed',
+              endedAt: errAt,
+              activeMs: errAt - t0,
+              runStartedAt: undefined,
+              steps: t.steps.map((st) => (st.id === s2 ? { ...st, status: 'failed', error: msg, endedAt: errAt } : st)),
+              events: [...t.events, { at: errAt, text: `Failed: ${msg}`, level: 'error' }],
+            }
+          : t,
+      ),
+    }))
+  }
+}
+
+/** Module-level guard so React StrictMode double-mounts never trigger duplicate image generations. */
+const autoTriggered = new Set<string>()
+
+export function PosterStudioCard({
+  card,
+  draftId,
+  threadId = '',
+  createdAt = 0,
+  defaultLogo = null,
+  projectId = null,
+}: {
+  card: Extract<Card, { type: 'poster_studio' }>
+  draftId: string
+  threadId?: string
+  createdAt?: number
+  defaultLogo?: string | null
+  projectId?: string | null
+}) {
+  useProviders()
+  const { posterDrafts, upsertPosterDraft, setEditingPoster, addAsset, toast } = useApp()
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [saved, setSaved] = useState(false)
+
+  const draft = posterDrafts[draftId]
+
+  useEffect(() => {
+    if (!draft) {
+      upsertPosterDraft(draftId, {
+        id: draftId,
+        title: card.title,
+        layout: card.layout ?? 'bold_bottom',
+        prompt: card.imagePrompt,
+        headline: card.headline || card.title,
+        subtext: card.subtext,
+        cta: card.cta,
+        color: card.brandColor || '#84cc16',
+        bgUrl: null,
+        logoUrl: defaultLogo,
+        usedModel: '',
+        projectId,
+        busy: false,
+        err: null,
+        needCf: false,
+      })
+    } else if (defaultLogo && !draft.logoUrl) {
+      upsertPosterDraft(draftId, { logoUrl: defaultLogo })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftId, defaultLogo])
+
+  useEffect(() => {
+    if (!draft || draft.bgUrl || draft.busy || autoTriggered.has(draftId)) return
+    // Only auto-generate for a freshly received message (< 20s old), never when revisiting old chats or refreshing.
+    const isFresh = createdAt > 0 && Date.now() - createdAt < 20_000
+    if (!isFresh) return
+    autoTriggered.add(draftId)
+    if (routeProvider('image')) {
+      void generateWithProgress(draftId, threadId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.id])
+
+  useEffect(() => {
+    if (canvasRef.current && draft) drawPoster(canvasRef.current, draft)
+  }, [draft])
+
+  if (!draft) return null
+
+  const download = () => {
+    const c = canvasRef.current
+    if (!c) return
+    const a = document.createElement('a')
+    a.download = `${(draft.headline || 'poster').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`
+    a.href = c.toDataURL('image/png', 0.92)
+    a.click()
+  }
+
+  const saveToLibrary = () => {
+    const c = canvasRef.current
+    if (!c) return
+    addAsset({
+      projectId: draft.projectId,
+      kind: 'poster',
+      name: draft.headline || draft.title || 'Branded Poster',
+      dataUrl: c.toDataURL('image/jpeg', 0.88),
+      prompt: draft.prompt,
+      model: draft.usedModel || 'template',
+    })
+    setSaved(true)
+    toast('Saved poster to Asset Library', 'ok')
+  }
+
+  return (
+    <div className="my-3 max-w-sm">
+      {draft.needCf && (
+        <QuickConnectCard
+          providerId="cloudflare"
+          reason="Connect Cloudflare Workers AI (free tier: 10,000 neurons/day) to generate the AI background image."
+          onConnected={() => void generateWithProgress(draftId, threadId)}
+        />
+      )}
+
+      <div
+        onClick={() => setEditingPoster(draftId)}
+        title="Click to customize on the right"
+        className="group relative cursor-pointer overflow-hidden rounded-2xl border border-border bg-bg"
+      >
+        <canvas ref={canvasRef} width={1024} height={1024} className="aspect-square w-full" />
+        {draft.busy && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 text-xs text-white backdrop-blur-[1px]">
+            <Loader2 size={20} className="animate-spin" />
+            Generating image…
+          </div>
+        )}
+      </div>
+
+      {draft.err && <p className="mt-1.5 text-xs text-red-400">{draft.err}</p>}
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <button type="button" className={ghost} onClick={() => setEditingPoster(draftId)}>
+          <SlidersHorizontal size={12} /> Customize
+        </button>
+        <button type="button" className={ghost} disabled={draft.busy} onClick={() => void generateWithProgress(draftId, threadId)}>
+          {draft.busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+          {draft.bgUrl ? 'Regenerate' : 'Generate AI'}
+        </button>
+        <button type="button" className={ghost} onClick={saveToLibrary}>
+          {saved ? <BookmarkCheck size={12} className="text-emerald-400" /> : <BookmarkPlus size={12} />}
+          {saved ? 'Saved' : 'Save'}
+        </button>
+        <button type="button" className={ghost} onClick={download} aria-label="Download PNG">
+          <Download size={12} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Contextual right-side editor opened when clicking Customize on any generated poster (controls + live progress, no duplicate preview). */
+export function PosterEditorPanel() {
+  const { editingPosterId, posterDrafts, upsertPosterDraft, setEditingPoster, addAsset, toast, activeThreadId } = useApp()
+  const logoInput = useRef<HTMLInputElement>(null)
+  const draft = editingPosterId ? posterDrafts[editingPosterId] : null
+
+  if (!editingPosterId || !draft) return null
+
+  const update = (patch: Partial<PosterDraft>) => upsertPosterDraft(editingPosterId, patch)
+  const onLogo = (f: File) => {
+    const r = new FileReader()
+    r.onload = () => update({ logoUrl: String(r.result) })
+    r.readAsDataURL(f)
+  }
+  const exportPoster = (fmt: 'png' | 'jpeg', saveOnly = false) => {
+    const c = document.createElement('canvas')
+    c.width = 1024
+    c.height = 1024
+    drawPoster(c, draft)
+    setTimeout(() => {
+      const url = c.toDataURL(`image/${fmt}`, 0.92)
+      if (saveOnly) {
+        addAsset({ projectId: draft.projectId, kind: 'poster', name: draft.headline || draft.title, dataUrl: url, prompt: draft.prompt, model: draft.usedModel || 'template' })
+        toast('Saved to Asset Library', 'ok')
+      } else {
+        const a = document.createElement('a')
+        a.download = `${(draft.headline || 'poster').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${fmt === 'png' ? 'png' : 'jpg'}`
+        a.href = url
+        a.click()
+      }
+    }, 80)
+  }
+
+  const pct = draft.busy ? 60 : draft.bgUrl ? 100 : 25
+  const statusLabel = draft.busy
+    ? 'Generating AI visual…'
+    : draft.err
+      ? 'Generation failed'
+      : draft.bgUrl
+        ? 'Visual ready & composited'
+        : 'Template ready (click Regenerate for AI)'
+
+  return (
+    <aside className="h-full w-80 shrink-0 overflow-y-auto border-l border-border bg-panel p-4 max-md:absolute max-md:right-0 max-md:z-20 max-md:shadow-xl">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="text-sm font-semibold">Customize Poster</h2>
+        <button aria-label="Close editor" onClick={() => setEditingPoster(null)} className="text-muted hover:text-fg"><X size={16} /></button>
+      </div>
+
+      {/* Live progress bar */}
+      <div className="mb-4 rounded-xl border border-border bg-bg p-2.5 text-xs">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="font-medium text-fg">{statusLabel}</span>
+          <span className="tabular-nums text-[11px] text-muted">{pct}%</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
+          <div className={`h-full rounded-full transition-all ${draft.err ? 'bg-red-500' : draft.busy ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500'}`} style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        <div>
+          <label className="mb-1 block text-[11px] text-muted">Layout style</label>
+          <select className={input} value={draft.layout ?? 'bold_bottom'} onChange={(e) => update({ layout: e.target.value as PosterDraft['layout'] })}>
+            <option value="bold_bottom">Bold Bottom (Headline + CTA)</option>
+            <option value="minimal_center">Minimal Center</option>
+            <option value="top_banner">Top Banner</option>
+            <option value="clean_frame">Clean Image + Logo Only</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-muted">AI image prompt</label>
+          <VoiceTextarea className={input} rows={3} value={draft.prompt} onChange={(prompt) => update({ prompt })} />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-muted">Headline</label>
+          <input className={input} value={draft.headline} onChange={(e) => update({ headline: e.target.value })} />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-muted">Subtext</label>
+          <input className={input} value={draft.subtext} onChange={(e) => update({ subtext: e.target.value })} />
+        </div>
+        <div className="grid grid-cols-[1fr_auto] gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] text-muted">Call to action</label>
+            <input className={input} value={draft.cta} onChange={(e) => update({ cta: e.target.value })} />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-muted">Color</label>
+            <input type="color" value={draft.color} onChange={(e) => update({ color: e.target.value })} className="h-8 w-11 cursor-pointer rounded border border-border bg-bg p-0.5" />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          <button type="button" className={btn} disabled={draft.busy} onClick={() => void generateWithProgress(editingPosterId, activeThreadId ?? '')}>
+            {draft.busy ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+            {draft.bgUrl ? 'Regenerate' : 'Generate AI'}
+          </button>
+          <button type="button" className={ghost} onClick={() => logoInput.current?.click()}>
+            <Upload size={12} /> {draft.logoUrl ? 'Change logo' : 'Logo'}
+          </button>
+          <input ref={logoInput} type="file" hidden accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) onLogo(f); e.target.value = '' }} />
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={ghost} onClick={() => exportPoster('jpeg', true)}>
+            <BookmarkPlus size={12} /> Save to Assets
+          </button>
+          <button type="button" className={ghost} onClick={() => exportPoster('png')}><Download size={12} /> PNG</button>
+          <button type="button" className={ghost} onClick={() => exportPoster('jpeg')}><Download size={12} /> JPG</button>
+        </div>
+      </div>
+    </aside>
+  )
+}
