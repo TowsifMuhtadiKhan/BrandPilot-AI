@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Ban, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Loader2, Pause, PanelRightClose, Play, RotateCcw, ShieldQuestion, TriangleAlert, X, XCircle, ListChecks } from 'lucide-react'
+import { Ban, CheckCircle2, ChevronRight, CircleDashed, FolderOpen, Library, Loader2, Pause, PanelRightClose, Play, RotateCcw, Server, ShieldQuestion, Terminal, TriangleAlert, Workflow, X, XCircle } from 'lucide-react'
 import { useApp } from '@/store/useApp'
+import { parseSegments } from '@/ai/cards'
+import { QuestionCard } from './Cards'
 import { elapsedOf, isActive, progressOf, type Task, type TaskStatus } from '@/tasks/types'
 import { cancelTask, pauseTask, resumeTask, retryTask } from '@/tasks/engine'
 import { cn } from '@/lib/utils'
-
-const LABEL: Record<TaskStatus, string> = {
-  queued: 'Queued', in_progress: 'In progress', waiting_input: 'Waiting for input', waiting_approval: 'Waiting for approval',
-  completed: 'Completed', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled',
-}
 
 export const fmt = (ms: number) => {
   const s = Math.floor(ms / 1000)
@@ -53,22 +50,20 @@ function Bar({ t }: { t: Task }) {
 }
 
 function TaskItem({ t, now }: { t: Task; now: number }) {
-  const [open, setOpen] = useState(isActive(t))
+  const [open, setOpen] = useState(false)
   const { setActive, threads } = useApp()
   const thread = threads.find((x) => x.id === t.threadId)
   const current = t.steps.find((s) => s.status === 'in_progress') ?? t.steps.find((s) => ['waiting_input', 'waiting_approval', 'failed'].includes(s.status)) ?? t.steps.find((s) => s.status === 'queued')
-  const ctl = 'rounded-md border border-border px-2 py-1 text-xs hover:bg-bg inline-flex items-center gap-1'
+  const ctl = 'rounded-md border border-border px-2 py-1 text-[11px] hover:bg-bubble inline-flex items-center gap-1'
   return (
-    <div className="rounded-xl border border-border bg-bg p-3 text-sm">
-      <button className="flex w-full items-start gap-2 text-left" onClick={() => setOpen(!open)}>
-        <span className="mt-0.5"><StatusIcon s={t.status} /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{t.name}</span>
-          <span className="text-xs text-muted">{LABEL[t.status]} · {fmt(elapsedOf(t, now))} · {progressOf(t)}% ({t.steps.filter((s) => s.status === 'completed').length}/{t.steps.length})</span>
-        </span>
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+    <div className="rounded-xl border border-border/80 bg-bg px-2.5 py-2 text-xs">
+      <button className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(!open)}>
+        <Terminal size={12} className="shrink-0 text-muted" />
+        <span className="min-w-0 flex-1 truncate font-medium text-fg">{t.name}</span>
+        <StatusIcon s={t.status} size={12} />
+        <span className="tabular-nums text-[10px] text-muted">{fmt(elapsedOf(t, now))}</span>
       </button>
-      <div className="mt-2"><Bar t={t} /></div>
+      {t.status === 'in_progress' && <div className="mt-1.5"><Bar t={t} /></div>}
       {isActive(t) && current && <p className="mt-2 text-xs text-muted">{t.status === 'in_progress' ? 'Now: ' : 'Blocked at: '}<span className="text-fg">{current.title}</span></p>}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {t.status === 'in_progress' && <button className={ctl} onClick={() => pauseTask(t.id)}><Pause size={12} /> Pause</button>}
@@ -126,38 +121,145 @@ export function TaskPill() {
 }
 
 export function TaskPanel() {
-  const { tasks, taskPanel, setTaskPanel } = useApp()
+  const { tasks, taskPanel, setTaskPanel, setView, setPanel, setSettingsTab, projects, threads, messages, queuedMessages, removeQueuedMessage, activeThreadId } = useApp()
   const [tab, setTab] = useState<'active' | 'history'>('active')
-  const active = tasks.filter(isActive)
-  const history = tasks.filter((t) => !isActive(t))
+  const threadTasks = tasks.filter((t) => !activeThreadId || t.threadId === activeThreadId)
+  const active = threadTasks.filter(isActive)
+  const history = threadTasks.filter((t) => !isActive(t))
   const now = useNow(active.some((t) => t.status === 'in_progress'))
-  const showing = taskPanel.open && tasks.length > 0
+  const showing = taskPanel.open
+  const thread = threads.find((t) => t.id === activeThreadId)
+  const project = projects.find((p) => p.id === thread?.projectId)
+  const threadQueued = queuedMessages.filter((q) => !activeThreadId || q.threadId === activeThreadId)
+  const lastAssistant = [...messages]
+    .filter((m) => m.threadId === activeThreadId && m.role === 'assistant')
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .at(-1)
+  const pendingQuestionSeg = lastAssistant
+    ? parseSegments(lastAssistant.content).find(
+        (seg): seg is { kind: 'card'; card: Extract<import('@/ai/cards').Card, { type: 'question_card' }>; index: number } =>
+          seg.kind === 'card' && seg.card.type === 'question_card' && !lastAssistant.resolved?.[seg.index],
+      )
+    : undefined
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault()
-    const move = (ev: PointerEvent) => setTaskPanel({ width: Math.min(560, Math.max(280, window.innerWidth - ev.clientX)) })
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'col-resize'
+    const move = (ev: PointerEvent) => setTaskPanel({ width: Math.min(560, Math.max(260, window.innerWidth - ev.clientX)) })
+    const up = () => {
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
-  if (!showing || (!active.length && tab === 'active' && !history.length)) return null
+  if (!showing) return null
   const list = tab === 'active' ? active : history
   return (
-    <aside style={{ width: taskPanel.width }} className="relative h-full shrink-0 overflow-y-auto border-l border-border bg-panel p-3 max-md:absolute max-md:right-0 max-md:z-20 max-md:!w-[88vw] max-md:shadow-xl">
-      <div role="separator" aria-label="Resize panel" onPointerDown={startResize} className="absolute left-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-accent/40 max-md:hidden" />
-      <div className="mb-3 flex items-center gap-2">
-        <ListChecks size={16} /><h2 className="font-semibold">Tasks</h2>
-        <button aria-label="Collapse task panel" className="ml-auto" onClick={() => setTaskPanel({ open: false })}><PanelRightClose size={18} /></button>
-      </div>
-      <div className="mb-3 flex gap-1 text-xs">
-        {(['active', 'history'] as const).map((k) => (
-          <button key={k} onClick={() => setTab(k)} className={cn('rounded-full px-3 py-1', tab === k ? 'bg-accent text-accent-fg' : 'border border-border')}>
-            {k === 'active' ? `Active (${active.length})` : `History (${history.length})`}
+    <aside style={{ width: taskPanel.width }} className="relative m-2 ml-0 mt-0 h-[calc(100%-8px)] shrink-0 overflow-y-auto rounded-xl bg-side p-3 max-md:absolute max-md:right-0 max-md:z-20 max-md:!w-[88vw] max-md:shadow-xl">
+      <div role="separator" aria-label="Resize panel" title="Drag to resize" onPointerDown={startResize} className="absolute left-0 top-0 z-20 h-full w-2 cursor-col-resize rounded-l-xl hover:bg-accent/25 max-md:hidden" />
+
+      {pendingQuestionSeg && lastAssistant && (
+        <div className="mb-3">
+          <QuestionCard
+            card={pendingQuestionSeg.card}
+            messageId={lastAssistant.id}
+            index={pendingQuestionSeg.index}
+            resolved={lastAssistant.resolved?.[pendingQuestionSeg.index]}
+          />
+        </div>
+      )}
+
+      {threadQueued.length > 0 && (
+        <div className="mb-3 rounded-xl border border-border bg-bg p-2.5 text-xs">
+          <p className="mb-1.5 font-semibold text-fg">Queued Messages ({threadQueued.length})</p>
+          <div className="space-y-1">
+            {threadQueued.map((q) => (
+              <div key={q.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-panel px-2 py-1">
+                <span className="truncate text-fg">{q.text || 'Image message'}</span>
+                <button type="button" onClick={() => removeQueuedMessage(q.id)} className="text-muted hover:text-red-400" aria-label="Remove queued message">
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Overview Card (matching reference right-side drawer) */}
+      <div className="mb-3 rounded-xl border border-border bg-bg p-2.5 text-xs">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-semibold text-fg">Overview</span>
+          <button aria-label="Collapse right panel" onClick={() => setTaskPanel({ open: false })} className="text-muted hover:text-fg">
+            <PanelRightClose size={15} />
           </button>
-        ))}
+        </div>
+        <div className="space-y-1">
+          <button
+            onClick={() => setView('assets')}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-muted hover:bg-bubble hover:text-fg"
+          >
+            <Library size={13} />
+            <span className="flex-1">Brand Assets</span>
+            <ChevronRight size={12} />
+          </button>
+          <button
+            onClick={() => setView('automations')}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-muted hover:bg-bubble hover:text-fg"
+          >
+            <Workflow size={13} />
+            <span className="flex-1">Automations</span>
+            <ChevronRight size={12} />
+          </button>
+          <button
+            onClick={() => {
+              setSettingsTab('providers')
+              setPanel('settings')
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-muted hover:bg-bubble hover:text-fg"
+          >
+            <Server size={13} />
+            <span className="flex-1">AI Providers</span>
+            <ChevronRight size={12} />
+          </button>
+          {project && (
+            <button
+              onClick={() => setPanel('project')}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-muted hover:bg-bubble hover:text-fg"
+            >
+              <FolderOpen size={13} />
+              <span className="flex-1 truncate">{project.name}</span>
+              <ChevronRight size={12} />
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Background Tasks Section */}
+      <div className="mb-2 flex items-center justify-between px-1">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
+          <Terminal size={13} className="text-muted" />
+          <span>Background Tasks</span>
+          <span className="text-[11px] font-normal text-muted">{threadTasks.length}</span>
+        </div>
+        <div className="flex gap-1 text-[11px]">
+          {(['active', 'history'] as const).map((k) => (
+            <button key={k} onClick={() => setTab(k)} className={cn('rounded-md px-2 py-0.5', tab === k ? 'bg-bubble font-medium text-fg' : 'text-muted hover:text-fg')}>
+              {k === 'active' ? `Active (${active.length})` : `Done (${history.length})`}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="space-y-2">
-        {list.length === 0 && <p className="text-xs text-muted">{tab === 'active' ? 'No active tasks.' : 'No finished tasks yet.'}</p>}
+        {list.length === 0 && (
+          <p className="rounded-xl border border-border/60 bg-bg p-3 text-xs text-muted">
+            {tab === 'active' ? 'No active background tasks.' : 'No finished tasks yet.'}
+          </p>
+        )}
         {list.map((t) => <TaskItem key={t.id} t={t} now={now} />)}
       </div>
       {tab === 'history' && history.some((t) => t.status === 'failed') && <p className="mt-3 flex items-center gap-1 text-xs text-muted"><TriangleAlert size={12} /> Retry a failed task from its card.</p>}

@@ -182,3 +182,93 @@ export function TaskRefCard({ m }: { m: Message }) {
     </div>
   )
 }
+
+export function QuestionCard({
+  card,
+  messageId,
+  index,
+  resolved,
+}: {
+  card: Extract<Card, { type: 'question_card' }>
+  messageId: string
+  index: number
+  resolved?: string
+}) {
+  const send = useApp((s) => s.send)
+  const resolveCard = useApp((s) => s.resolveCard)
+  const [answers, setAnswers] = useState<Record<number, string>>(() =>
+    Object.fromEntries(card.questions.map((q, i) => [i, q.recommended || q.options[0] || ''])),
+  )
+  const [custom, setCustom] = useState<Record<number, string>>({})
+  const [submitted, setSubmitted] = useState(false)
+
+  if (resolved || submitted) {
+    return (
+      <div className={shell}>
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <Check size={14} className="text-emerald-400" />
+          <span>{resolved || 'Submitted'}</span>
+        </div>
+      </div>
+    )
+  }
+
+  const submit = () => {
+    setSubmitted(true)
+    const summary = card.questions
+      .map((q, i) => {
+        const val = (custom[i] ?? '').trim() || answers[i] || q.recommended || q.options[0]
+        return `${q.question} -> ${val}`
+      })
+      .join('\n')
+    resolveCard(messageId, index, 'Answers submitted')
+    void send(summary)
+  }
+
+  return (
+    <div className={shell}>
+      <p className="mb-3 text-sm font-semibold">{card.title}</p>
+      <div className="space-y-3.5">
+        {card.questions.map((q, i) => (
+          <div key={i} className="space-y-1.5">
+            <p className="text-xs font-medium text-fg">{q.question}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {q.options.map((opt) => {
+                const isRec = q.recommended && opt === q.recommended
+                const active = !(custom[i] ?? '').trim() && answers[i] === opt
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setCustom((c) => ({ ...c, [i]: '' }))
+                      setAnswers((a) => ({ ...a, [i]: opt }))
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-xs transition ${
+                      active
+                        ? 'border-accent bg-accent font-medium text-accent-fg'
+                        : 'border-border bg-bg text-muted hover:text-fg'
+                    }`}
+                  >
+                    {opt}{isRec ? ' (Recommended)' : ''}
+                  </button>
+                )
+              })}
+            </div>
+            <input
+              className="w-full rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs outline-none focus:border-accent"
+              placeholder="Or type your own answer…"
+              value={custom[i] ?? ''}
+              onChange={(e) => setCustom((c) => ({ ...c, [i]: e.target.value }))}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="mt-3.5 flex justify-end">
+        <button type="button" onClick={submit} className={btn}>
+          Submit &amp; Continue
+        </button>
+      </div>
+    </div>
+  )
+}

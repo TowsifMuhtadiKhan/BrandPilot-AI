@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { LogOut, Shield, UserRound, X } from 'lucide-react'
 import { useApp } from '@/store/useApp'
 import { useAuth } from '@/store/useAuth'
@@ -11,10 +11,58 @@ import { VoiceTextarea } from './VoiceTextarea'
 const input = 'w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-accent'
 const label = 'mb-1 mt-3 block text-xs font-medium text-muted'
 
+interface BrandProfileData {
+  companyName: string
+  primaryColor: string
+  secondaryColor: string
+  typography: string
+  targetAudience: string
+  industry: string
+  tone: string
+  prohibitedElements: string
+}
+
 function ProjectPanel({ id }: { id: string }) {
-  const { projects, updateProject, deleteProject } = useApp()
+  const { projects, updateProject, deleteProject, toast } = useApp()
+  const uid = useAuth((s) => s.user?.id ?? 'guest')
   const p = projects.find((x) => x.id === id)
+  const [brand, setBrand] = useState<BrandProfileData>({
+    companyName: p?.name ?? '',
+    primaryColor: '#84cc16',
+    secondaryColor: '#18181b',
+    typography: 'Inter / Noto Sans Bengali',
+    targetAudience: '',
+    industry: p?.category ?? '',
+    tone: 'Modern, confident, clean',
+    prohibitedElements: 'watermarks, cluttered backgrounds',
+  })
+  const [savingBrand, setSavingBrand] = useState(false)
+
+  useEffect(() => {
+    if (!id) return
+    fetch(`/api/brand-profiles/${encodeURIComponent(id)}`, { headers: { 'X-User-Id': uid } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.profile) setBrand((prev) => ({ ...prev, ...j.profile }))
+      })
+      .catch(() => {})
+  }, [id, uid])
+
   if (!p) return null
+  const saveBrand = async () => {
+    setSavingBrand(true)
+    try {
+      const r = await fetch(`/api/brand-profiles/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': uid },
+        body: JSON.stringify(brand),
+      })
+      if (r.ok) toast('Brand profile saved locally', 'ok')
+    } finally {
+      setSavingBrand(false)
+    }
+  }
+
   const field = (k: 'name' | 'description' | 'category' | 'objectives' | 'language', title: string, rows = 0) => (
     <>
       <label className={label}>{title}</label>
@@ -32,7 +80,32 @@ function ProjectPanel({ id }: { id: string }) {
       {field('category', 'Business category')}
       {field('objectives', 'Objectives', 3)}
       {field('language', 'Preferred language')}
-      <p className="mt-4 text-xs text-muted">Binary uploads (logos, images, PDFs) and the brand profile arrive in Phases 2–3.</p>
+
+      <div className="mt-5 rounded-xl border border-border bg-bg p-3">
+        <p className="text-xs font-semibold">Brand Intelligence (Local SQLite)</p>
+        <label className={label}>Company Name</label>
+        <input className={input} value={brand.companyName} onChange={(e) => setBrand({ ...brand, companyName: e.target.value })} />
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <div>
+            <label className={label}>Primary Color</label>
+            <input type="color" className="h-9 w-full rounded-lg border border-border bg-bg p-1" value={brand.primaryColor} onChange={(e) => setBrand({ ...brand, primaryColor: e.target.value })} />
+          </div>
+          <div>
+            <label className={label}>Industry</label>
+            <input className={input} value={brand.industry} onChange={(e) => setBrand({ ...brand, industry: e.target.value })} />
+          </div>
+        </div>
+        <label className={label}>Target Audience</label>
+        <input className={input} value={brand.targetAudience} onChange={(e) => setBrand({ ...brand, targetAudience: e.target.value })} />
+        <label className={label}>Communication Tone</label>
+        <input className={input} value={brand.tone} onChange={(e) => setBrand({ ...brand, tone: e.target.value })} />
+        <label className={label}>Prohibited Elements</label>
+        <input className={input} value={brand.prohibitedElements} onChange={(e) => setBrand({ ...brand, prohibitedElements: e.target.value })} />
+        <button onClick={() => void saveBrand()} disabled={savingBrand} className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg">
+          {savingBrand ? 'Saving…' : 'Save Brand Profile'}
+        </button>
+      </div>
+
       <button className="mt-4 text-sm text-red-500" onClick={async () => { if (await askConfirm(`Delete project "${p.name}" and all its threads?`)) deleteProject(p.id) }}>Delete project</button>
     </>
   )
@@ -44,13 +117,23 @@ function SettingsPanel() {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap gap-1.5 text-xs">
+      <div className="mb-4 flex border-b border-border text-xs">
         {([
           ['general', 'Appearance & Custom'],
-          ['providers', 'AI Providers (Free-First)'],
+          ['providers', 'AI Providers'],
           ['social', 'Social Connections'],
         ] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={`rounded-full px-3 py-1 ${tab === k ? 'bg-accent font-medium text-accent-fg' : 'border border-border text-muted'}`}>{l}</button>
+          <button
+            key={k}
+            onClick={() => setTab(k)}
+            className={`-mb-px border-b-2 px-3 py-2 transition ${
+              tab === k
+                ? 'border-accent font-medium text-fg'
+                : 'border-transparent text-muted hover:text-fg'
+            }`}
+          >
+            {l}
+          </button>
         ))}
       </div>
 

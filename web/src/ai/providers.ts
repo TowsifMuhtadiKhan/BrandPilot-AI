@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { useAuth } from '@/store/useAuth'
 
-export type ProviderId = 'gemini' | 'experiential' | 'cloudflare' | 'ollama' | 'comfyui' | 'openai'
+export type ProviderId = 'gemini' | 'claude' | 'modelscope' | 'experiential' | 'cloudflare' | 'ollama' | 'comfyui' | 'openai'
 export type Capability = 'chat' | 'reasoning' | 'content' | 'image' | 'local' | 'streaming'
 
 export interface ProviderMeta {
@@ -34,6 +34,37 @@ export const PROVIDERS: ProviderMeta[] = [
       'Open Google AI Studio and sign in with your Google account.',
       'Click "Create API key" (free tier requires no billing card).',
       'Paste the key below — BrandPilot will validate it and auto-select a free-tier Flash model.',
+    ],
+  },
+  {
+    id: 'claude',
+    name: 'Claude (Anthropic)',
+    tagline: 'Anthropic Claude models for strategy, copywriting & creative direction',
+    freeTier: 'API Key',
+    dailyLimit: null,
+    limitLabel: 'Anthropic API key (requires HYBRID mode)',
+    isFree: false,
+    capabilities: ['chat', 'reasoning', 'content', 'streaming'],
+    setupUrl: 'https://console.anthropic.com/settings/keys',
+    setupSteps: [
+      'Open Anthropic Console and create an API key.',
+      'Paste the sk-ant-... key below and select a Claude model.',
+    ],
+  },
+  {
+    id: 'modelscope',
+    name: 'ModelScope',
+    tagline: 'Free API-Inference for Qwen3.5, DeepSeek-V4 & Qwen-Image',
+    freeTier: 'Free API',
+    dailyLimit: null,
+    limitLabel: 'ModelScope API-Inference (requires Alibaba Cloud bind)',
+    isFree: true,
+    capabilities: ['chat', 'reasoning', 'content', 'image', 'streaming'],
+    setupUrl: 'https://modelscope.cn/my/settings/token',
+    setupSteps: [
+      'Open modelscope.cn → Settings → Access Tokens and copy your ms-... token.',
+      'Bind your Alibaba Cloud account in ModelScope Account Settings if prompted.',
+      'Paste the token below — BrandPilot discovers Qwen, DeepSeek & Qwen-Image models.',
     ],
   },
   {
@@ -156,6 +187,7 @@ function headers() {
 interface ProviderStore {
   summaries: Partial<Record<ProviderId, ProviderSummary>>
   local: LocalDetection | null
+  aiMode: 'LOCAL_ONLY' | 'HYBRID_KEYS'
   backendUp: boolean
   freeOnly: boolean
   preferredChat: ProviderId | null
@@ -173,6 +205,7 @@ interface ProviderStore {
 export const useProviders = create<ProviderStore>((set, get) => ({
   summaries: {},
   local: null,
+  aiMode: 'HYBRID_KEYS',
   backendUp: true,
   freeOnly: true,
   preferredChat: null,
@@ -183,10 +216,22 @@ export const useProviders = create<ProviderStore>((set, get) => ({
   refresh: async () => {
     set({ loading: true })
     try {
-      const r = await fetch('/api/providers', { headers: headers() })
+      const [r, cRes, dRes] = await Promise.all([
+        fetch('/api/providers', { headers: headers() }),
+        fetch('/api/local/config').catch(() => null),
+        fetch('/api/local/detect', { headers: headers() }).catch(() => null),
+      ])
       if (!r.ok) throw new Error()
       const j = (await r.json()) as { providers: Partial<Record<ProviderId, ProviderSummary>> }
-      set({ summaries: j.providers ?? {}, backendUp: true, loading: false })
+      const cfg = cRes?.ok ? await cRes.json().catch(() => null) : null
+      const loc = dRes?.ok ? ((await dRes.json().catch(() => null)) as LocalDetection | null) : null
+      set({
+        summaries: j.providers ?? {},
+        aiMode: cfg?.config?.AI_MODE === 'HYBRID_KEYS' ? 'HYBRID_KEYS' : 'LOCAL_ONLY',
+        ...(loc ? { local: loc } : {}),
+        backendUp: true,
+        loading: false,
+      })
     } catch {
       set({ backendUp: false, loading: false })
     }

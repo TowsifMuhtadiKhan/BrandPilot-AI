@@ -5,10 +5,10 @@
   --bg: #ffffff; --panel: #f9f9f9; --side: #f9f9f9; --bubble: #f4f4f4; --border: #e5e5e5; --fg: #0d0d0d; --muted: #6b6b6b;
   --accent: #0d0d0d; --accent-fg: #ffffff;
 }
-/* Default theme: pure black (#000000) & neutral grays (#1B1B1B, #262626) */
+/* Default theme: deep neutral dark (#0b0b0c) & crisp 1px borders (#26262a) */
 .dark {
-  --bg: #000000; --panel: #1B1B1B; --side: #1B1B1B; --bubble: #262626; --border: #2e2e2e; --fg: #ececec; --muted: #9a9a9a;
-  --accent: #ffffff; --accent-fg: #000000;
+  --bg: #0b0b0c; --panel: #121214; --side: #111113; --bubble: #1c1c20; --border: #26262a; --fg: #ececef; --muted: #8e8e93;
+  --accent: #ffffff; --accent-fg: #0b0b0c;
 }
 @theme inline {
   --color-bg: var(--bg); --color-panel: var(--panel); --color-side: var(--side); --color-bubble: var(--bubble); --color-border: var(--border);

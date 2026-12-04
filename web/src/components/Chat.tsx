@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { motion } from 'framer-motion'
-import { ArrowUp, ChevronDown, Copy, FolderCog, Headphones, ImagePlus, Mic, PanelLeftOpen, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronRight, Copy, FolderCog, Headphones, Loader2, Mic, PanelLeftOpen, Pencil, Plus, RefreshCw, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { VoiceBar, speak, stopSpeaking, speechSupported, ttsSupported } from '@/lib/voice'
-import { TaskPill } from './TaskPanel'
+import { StatusIcon, TaskPill, fmt } from './TaskPanel'
+import { isActive, elapsedOf } from '@/tasks/types'
 import { parseSegments } from '@/ai/cards'
 import { useApp, type Message } from '@/store/useApp'
 import { PROVIDERS, useProviders } from '@/ai/providers'
 import { routeProvider } from '@/ai/router'
 import { ProviderLogo } from './ProviderLogo'
-import { ProjectCreationCard, ProviderConfigCard, Suggestions, TaskPlanCard, TaskRefCard } from './Cards'
+import { ProjectCreationCard, ProviderConfigCard, QuestionCard, Suggestions, TaskPlanCard, TaskRefCard } from './Cards'
 import { PosterStudioCard } from './PosterCard'
 
 const STARTERS = [
@@ -20,12 +21,79 @@ const STARTERS = [
   'Suggest a social media content strategy for one week.',
 ]
 
-function Bubble({ m, last, defaultLogo, projectId }: { m: Message; last: boolean; defaultLogo?: string | null; projectId?: string | null }) {
-  const { editMessage, regenerate, streamingThreadId, prefs, toast } = useApp()
+function InlineProgressChecklist({ threadId, streaming, last }: { threadId: string; streaming: boolean; last: boolean }) {
+  const tasks = useApp((s) => s.tasks)
+  const setTaskPanel = useApp((s) => s.setTaskPanel)
+  const [open, setOpen] = useState(true)
+  const [now, setNow] = useState(Date.now())
+  const threadTasks = tasks.filter((t) => t.threadId === threadId && isActive(t))
+  const lead = threadTasks[0]
+
+  useEffect(() => {
+    if (!streaming && !lead) return
+    const i = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(i)
+  }, [streaming, lead])
+
+  if (!lead && !(streaming && last)) return null
+  const currentStep = lead?.steps.find((s) => s.status === 'in_progress') ?? lead?.steps.find((s) => s.status === 'queued')
+
+  return (
+    <div className="my-2.5 space-y-2">
+      {streaming && last && (
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <Loader2 size={12} className="animate-spin" />
+          <span>Thinking &amp; running checks…</span>
+        </div>
+      )}
+      {lead && (
+        <div className="rounded-xl border border-border bg-panel p-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            className="flex w-full items-center gap-2 text-left font-medium text-fg"
+          >
+            <StatusIcon s={lead.status} size={13} />
+            <span className="min-w-0 flex-1 truncate">{lead.name}</span>
+            <span className="tabular-nums text-[11px] text-muted">{fmt(elapsedOf(lead, now))}</span>
+            {open ? <ChevronDown size={13} className="text-muted" /> : <ChevronRight size={13} className="text-muted" />}
+          </button>
+          {open && (
+            <ul className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2">
+              {lead.steps.map((st) => (
+                <li key={st.id} className="flex items-center gap-2 text-[12px]">
+                  <StatusIcon s={st.status} size={12} />
+                  <span className={st.status === 'queued' ? 'text-muted' : 'text-fg'}>{st.title}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {currentStep && (
+            <button
+              type="button"
+              onClick={() => setTaskPanel({ open: true })}
+              className="mt-2 flex items-center gap-1.5 text-[11px] text-muted hover:text-fg"
+            >
+              <span>Running {currentStep.title}</span>
+              <span className="tabular-nums">{fmt(elapsedOf(lead, now))}</span>
+              <ChevronRight size={11} />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const Bubble = memo(function Bubble({ m, last, defaultLogo, projectId }: { m: Message; last: boolean; defaultLogo?: string | null; projectId?: string | null }) {
+  const editMessage = useApp((s) => s.editMessage)
+  const regenerate = useApp((s) => s.regenerate)
+  const streaming = useApp((s) => s.streamingThreadId === m.threadId)
+  const voiceLang = useApp((s) => s.prefs.voiceLang)
+  const toast = useApp((s) => s.toast)
   const [speaking, setSpeaking] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(m.content)
-  const streaming = streamingThreadId === m.threadId
 
   if (m.role === 'user')
     return (
@@ -70,12 +138,15 @@ function Bubble({ m, last, defaultLogo, projectId }: { m: Message; last: boolean
             <TaskPlanCard key={i} card={seg.card} messageId={m.id} index={seg.index} threadId={m.threadId} resolved={m.resolved?.[seg.index]} />
           ) : seg.card.type === 'poster_studio' ? (
             <PosterStudioCard key={i} card={seg.card} draftId={`${m.id}-${i}`} threadId={m.threadId} createdAt={m.createdAt} defaultLogo={defaultLogo} projectId={projectId} />
+          ) : seg.card.type === 'question_card' ? (
+            <QuestionCard key={i} card={seg.card} messageId={m.id} index={seg.index} resolved={m.resolved?.[seg.index]} />
           ) : (
             <Suggestions key={i} items={seg.card.items} />
           ),
         )}
         {streaming && last && !m.content && <span className="text-muted">Thinking…</span>}
       </div>
+      {last && <InlineProgressChecklist threadId={m.threadId} streaming={streaming} last={last} />}
       {m.error && (
         <div className="my-2 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm">
           <b>Request failed.</b> {m.error}
@@ -86,11 +157,21 @@ function Bubble({ m, last, defaultLogo, projectId }: { m: Message; last: boolean
         <div className="mt-1 flex gap-3 text-muted opacity-0 transition group-hover:opacity-100">
           <button aria-label="Copy" onClick={() => navigator.clipboard.writeText(m.content)}><Copy size={14} /></button>
           <button aria-label="Regenerate" onClick={() => regenerate(m.threadId)}><RefreshCw size={14} /></button>
-          {ttsSupported && <button aria-label={speaking ? 'Stop reading' : 'Read aloud'} onClick={() => { if (speaking) { stopSpeaking(); setSpeaking(false) } else { const err = speak(m.content, prefs.voiceLang, () => setSpeaking(false)); if (err) toast(err, 'warn'); else setSpeaking(true) } }}>{speaking ? <VolumeX size={14} /> : <Volume2 size={14} />}</button>}
+          {ttsSupported && <button aria-label={speaking ? 'Stop reading' : 'Read aloud'} onClick={() => { if (speaking) { stopSpeaking(); setSpeaking(false) } else { const err = speak(m.content, voiceLang, () => setSpeaking(false)); if (err) toast(err, 'warn'); else setSpeaking(true) } }}>{speaking ? <VolumeX size={14} /> : <Volume2 size={14} />}</button>}
         </div>
       )}
     </div>
   )
+})
+
+function formatModelName(id: string): { label: string; badge?: string } {
+  const clean = id
+    .replace(/-latest$/i, '')
+    .replace(/-preview$/i, '')
+    .replace(/-/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+  const badge = /lite/i.test(id) ? 'Lite' : /pro|opus/i.test(id) ? 'Pro' : /flash|sonnet|haiku/i.test(id) ? 'Fast' : undefined
+  return { label: clean, badge }
 }
 
 function readImageDataUrl(file: File): Promise<string> {
@@ -118,34 +199,88 @@ function readImageDataUrl(file: File): Promise<string> {
 }
 
 export function Chat() {
-  const { activeThreadId, threads, projects, messages, assets, composerImages, setComposerImages, send, stop, streamingThreadId, sidebarOpen, toggleSidebar, setPanel, setSettingsTab, prefs, setPrefs, toast } = useApp()
-  const { summaries, freeOnly, setPreferredChat, connect } = useProviders()
+  const activeThreadId = useApp((s) => s.activeThreadId)
+  const threads = useApp((s) => s.threads)
+  const projects = useApp((s) => s.projects)
+  const messages = useApp((s) => s.messages)
+  const assets = useApp((s) => s.assets)
+  const composerImages = useApp((s) => s.composerImages)
+  const setComposerImages = useApp((s) => s.setComposerImages)
+  const queuedMessages = useApp((s) => s.queuedMessages)
+  const removeQueuedMessage = useApp((s) => s.removeQueuedMessage)
+  const send = useApp((s) => s.send)
+  const stop = useApp((s) => s.stop)
+  const streaming = useApp((s) => !!s.streamingThreadId)
+  const sidebarOpen = useApp((s) => s.sidebarOpen)
+  const toggleSidebar = useApp((s) => s.toggleSidebar)
+  const setPanel = useApp((s) => s.setPanel)
+  const prefs = useApp((s) => s.prefs)
+  const setPrefs = useApp((s) => s.setPrefs)
+  const toast = useApp((s) => s.toast)
+  const summaries = useProviders((s) => s.summaries)
+  const freeOnly = useProviders((s) => s.freeOnly)
+  const setPreferredChat = useProviders((s) => s.setPreferredChat)
+  const connect = useProviders((s) => s.connect)
   const [text, setText] = useState('')
   const [recording, setRecording] = useState(false)
   const [modelMenu, setModelMenu] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
-  const [usageOpen, setUsageOpen] = useState(false)
   const activeRoute = routeProvider('chat')
   const endRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
   const imgInput = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const modelMenuRef = useRef<HTMLDivElement>(null)
   const awaitingReply = useRef(false)
-  const thread = threads.find((t) => t.id === activeThreadId)
-  const project = projects.find((p) => p.id === thread?.projectId)
-  const msgs = messages.filter((m) => m.threadId === activeThreadId).sort((a, b) => a.createdAt - b.createdAt)
-  const streaming = !!streamingThreadId
+
+  useEffect(() => {
+    if (!modelMenu) return
+    const onDown = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) setModelMenu(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelMenu(false) }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [modelMenu])
+  const thread = useMemo(() => threads.find((t) => t.id === activeThreadId), [threads, activeThreadId])
+  const project = useMemo(() => projects.find((p) => p.id === thread?.projectId), [projects, thread?.projectId])
+  const msgs = useMemo(
+    () => messages.filter((m) => m.threadId === activeThreadId).sort((a, b) => a.createdAt - b.createdAt),
+    [messages, activeThreadId],
+  )
   const images = composerImages
   const setImages = (fn: string[] | ((prev: string[]) => string[])) =>
     setComposerImages(typeof fn === 'function' ? fn(useApp.getState().composerImages) : fn)
 
   // Latest image pasted/attached in this thread, or saved logo for this project
-  const threadLogo =
-    [...msgs].reverse().find((m) => m.role === 'user' && m.images?.length)?.images?.[0] ??
-    assets.find((a) => a.kind === 'logo' && a.projectId === (project?.id ?? null))?.dataUrl ??
-    assets.find((a) => a.kind === 'logo')?.dataUrl ??
-    null
+  const threadLogo = useMemo(
+    () =>
+      [...msgs].reverse().find((m) => m.role === 'user' && m.images?.length)?.images?.[0] ??
+      assets.find((a) => a.kind === 'logo' && a.projectId === (project?.id ?? null))?.dataUrl ??
+      assets.find((a) => a.kind === 'logo')?.dataUrl ??
+      null,
+    [msgs, assets, project?.id],
+  )
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, msgs.at(-1)?.content.length])
+  // Snap immediately to bottom when switching threads (no top-to-bottom fly-through).
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    stickToBottomRef.current = true
+    el.scrollTop = el.scrollHeight
+  }, [activeThreadId])
+
+  // During streaming or new messages, only follow bottom if user hasn't scrolled up.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !stickToBottomRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [msgs.length, msgs.at(-1)?.content.length, streaming])
 
   // Auto-grow composer textarea up to ~4 lines (108px), then scroll.
   useEffect(() => {
@@ -173,7 +308,8 @@ export function Chat() {
 
   const submit = (v = text) => {
     v = v.trim()
-    if ((!v && images.length === 0) || streaming) return
+    if (!v && images.length === 0) return
+    stickToBottomRef.current = true
     const imgs = images
     setText('')
     setImages([])
@@ -207,8 +343,30 @@ export function Chat() {
   }
   const micOk = speechSupported
 
+  const userTurns = useMemo(() => msgs.filter((m) => m.role === 'user'), [msgs])
+
   return (
-    <main className="flex h-full min-w-0 flex-1 flex-col">
+    <main className="relative flex h-full min-w-0 flex-1 flex-col">
+      {userTurns.length > 1 && (
+        <nav aria-label="Conversation turns" className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1.5 max-md:hidden">
+          {userTurns.map((u, idx) => {
+            const isLast = idx === userTurns.length - 1
+            return (
+              <button
+                key={u.id}
+                type="button"
+                title={u.content.slice(0, 60) || 'Turn'}
+                onClick={() => document.getElementById(`turn-${u.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                className={
+                  isLast
+                    ? 'h-1.5 w-1.5 rounded-full bg-fg transition hover:scale-125'
+                    : 'h-2.5 w-1 rounded-full bg-muted/35 transition hover:bg-muted'
+                }
+              />
+            )
+          })}
+        </nav>
+      )}
       <header className="flex h-12 items-center gap-2 px-3 text-sm">
         {!sidebarOpen && <button aria-label="Open sidebar" onClick={toggleSidebar}><PanelLeftOpen size={18} /></button>}
         <span className="truncate font-medium">{project ? `${project.name} / ` : ''}{thread?.title ?? 'BrandPilot AI'}</span>
@@ -220,7 +378,15 @@ export function Chat() {
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto">
+      <div
+        ref={scrollRef}
+        onScroll={() => {
+          const el = scrollRef.current
+          if (!el) return
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+        }}
+        className="flex-1 overflow-y-auto"
+      >
         {msgs.length === 0 ? (
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-4 text-center">
             <h1 className="mb-6 text-3xl font-semibold tracking-tight">What would you like to create or automate today?</h1>
@@ -232,7 +398,11 @@ export function Chat() {
           </motion.div>
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
-            {msgs.map((m, i) => <Bubble key={m.id} m={m} last={i === msgs.length - 1} defaultLogo={threadLogo} projectId={project?.id ?? null} />)}
+            {msgs.map((m, i) => (
+              <div key={m.id} id={`turn-${m.id}`}>
+                <Bubble m={m} last={i === msgs.length - 1} defaultLogo={threadLogo} projectId={project?.id ?? null} />
+              </div>
+            ))}
             <div ref={endRef} />
           </div>
         )}
@@ -245,7 +415,7 @@ export function Chat() {
             e.preventDefault()
             void attachImages(Array.from(e.dataTransfer.files))
           }}
-          className="rounded-[26px] border border-border bg-bubble shadow-lg shadow-black/10 focus-within:border-muted/60"
+          className="rounded-2xl border border-border bg-panel focus-within:border-muted/60"
         >
           {recording ? (
             <VoiceBar
@@ -259,12 +429,30 @@ export function Chat() {
               }}
             />
           ) : (
-            <div className="p-2">
+            <div className="px-3 pb-2 pt-2.5">
+              {queuedMessages.length > 0 && (
+                <div className="mb-2 rounded-xl border border-border bg-bg p-2 text-xs">
+                  <div className="mb-1 flex items-center justify-between text-muted">
+                    <span className="font-medium text-fg">Queued Messages ({queuedMessages.length})</span>
+                    <span>Sends after current reply</span>
+                  </div>
+                  <div className="space-y-1">
+                    {queuedMessages.map((q) => (
+                      <div key={q.id} className="flex items-center justify-between gap-2 rounded-lg bg-panel px-2 py-1">
+                        <span className="truncate text-fg">{q.text || 'Image message'}</span>
+                        <button type="button" onClick={() => removeQueuedMessage(q.id)} className="text-muted hover:text-red-400" aria-label="Remove queued message">
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               {images.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-2 px-2 pt-1">
+                <div className="mb-2 flex flex-wrap gap-2">
                   {images.map((src, idx) => (
                     <div key={idx} className="relative">
-                      <img src={src} alt="Pasted preview" className="h-16 w-16 rounded-xl border border-border object-cover" />
+                      <img src={src} alt="Pasted preview" className="h-14 w-14 rounded-lg border border-border object-cover" />
                       <button
                         type="button"
                         aria-label="Remove image"
@@ -277,207 +465,168 @@ export function Chat() {
                   ))}
                 </div>
               )}
-              <div className="flex items-center gap-1.5 px-1.5 py-0.5">
-                <button
-                  type="button"
-                  aria-label="Attach image"
-                  title="Attach or paste (Ctrl+V) image"
-                  disabled={streaming}
-                  onClick={() => imgInput.current?.click()}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-panel hover:text-fg disabled:opacity-40"
-                >
-                  <ImagePlus size={18} />
-                </button>
-                <input
-                  ref={imgInput}
-                  type="file"
-                  hidden
-                  multiple
-                  accept="image/*"
-                  onChange={(e) => { if (e.target.files) void attachImages(Array.from(e.target.files)); e.target.value = '' }}
-                />
-                <textarea
-                  ref={textareaRef}
-                  aria-label="Message"
-                  rows={1}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  onPaste={onPaste}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
-                  placeholder="Message BrandPilot AI… (paste or drop images)"
-                  className="max-h-[108px] min-h-[36px] flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-sm leading-6 outline-none"
-                />
-                <button aria-label="Voice input" disabled={!micOk || streaming} title={micOk ? 'Speak your message' : 'Speech recognition is not supported in this browser (try Chrome or Edge)'} onClick={startMic} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-panel hover:text-fg disabled:opacity-40"><Mic size={18} /></button>
-                {streaming ? (
-                  <button aria-label="Stop" onClick={stop} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fg text-bg"><Square size={15} /></button>
-                ) : (
-                  <button aria-label="Send" onClick={() => submit()} disabled={!text.trim() && images.length === 0} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg disabled:opacity-40"><ArrowUp size={16} /></button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2.5 px-2 text-xs text-muted">
-          <span className="inline-flex h-6 items-center overflow-hidden rounded-md border border-border" role="group" aria-label="Voice language">
-            {([['en-US', 'EN'], ['bn-BD', 'বাং']] as const).map(([l, label]) => (
-              <button key={l} disabled={recording} onClick={() => setPrefs({ voiceLang: l })} className={`h-full px-2.5 text-[11px] leading-none ${prefs.voiceLang === l ? 'bg-bubble font-medium text-fg' : 'hover:text-fg'}`}>{label}</button>
-            ))}
-          </span>
-          <button disabled={!micOk} onClick={toggleHandsFree} className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] transition ${prefs.handsFree ? 'border-accent bg-bubble text-fg' : 'border-transparent hover:text-fg'} disabled:opacity-40`}>
-            <Headphones size={12} /> Hands-free {prefs.handsFree ? 'on' : 'off'}
-          </button>
-          <button
-            type="button"
-            disabled={!ttsSupported}
-            onClick={() => { const next = !prefs.autoRead; setPrefs({ autoRead: next }); if (!next) stopSpeaking() }}
-            className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] transition ${prefs.autoRead ? 'border-accent bg-bubble text-fg' : 'border-transparent hover:text-fg'} disabled:opacity-40`}
-          >
-            <Volume2 size={12} /> Read replies {prefs.autoRead ? 'on' : 'off'}
-          </button>
+              <textarea
+                ref={textareaRef}
+                aria-label="Message"
+                rows={1}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onPaste={onPaste}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
+                placeholder="Ask anything, or paste/drop images…"
+                className="max-h-[108px] min-h-[36px] w-full resize-none overflow-y-auto bg-transparent px-0.5 py-1 text-sm leading-6 outline-none"
+              />
+              <input
+                ref={imgInput}
+                type="file"
+                hidden
+                multiple
+                accept="image/*"
+                onChange={(e) => { if (e.target.files) void attachImages(Array.from(e.target.files)); e.target.value = '' }}
+              />
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Attach image"
+                    title="Attach or paste (Ctrl+V) image"
+                    disabled={streaming}
+                    onClick={() => imgInput.current?.click()}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bubble hover:text-fg disabled:opacity-40"
+                  >
+                    <Plus size={15} />
+                  </button>
 
-          {/* Model Switcher on the toolbar line below the composer */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setModelMenu((o) => !o)}
-              title="Switch active AI model"
-              className="inline-flex h-6 max-w-[180px] items-center gap-1.5 rounded-md border border-border bg-panel px-2 text-[11px] text-fg hover:bg-bubble"
-            >
-              {activeRoute ? (
-                <>
-                  <ProviderLogo id={activeRoute.provider} size={11} />
-                  <span className="truncate">{activeRoute.model}</span>
-                </>
-              ) : (
-                <span className="text-muted">Select model</span>
-              )}
-              <ChevronDown size={11} className="shrink-0 text-muted" />
-            </button>
-
-            {modelMenu && (
-              <div className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-border bg-panel p-2 text-xs shadow-2xl">
-                <input
-                  autoFocus
-                  value={modelSearch}
-                  onChange={(e) => setModelSearch(e.target.value)}
-                  placeholder="Search models (Claude, DeepSeek, Gemini…)"
-                  className="mb-2 w-full rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs outline-none focus:border-muted"
-                />
-                <div className="max-h-64 overflow-y-auto space-y-2">
-                  {PROVIDERS.filter((p) => p.capabilities.includes('chat') && summaries[p.id]?.connected && (!freeOnly || p.id !== 'openai')).map((p) => {
-                    const sum = summaries[p.id]!
-                    const all = sum.models?.length ? sum.models : [sum.model]
-                    const q = modelSearch.trim().toLowerCase()
-                    const filtered = q ? all.filter((m) => m.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) : all.slice(0, 8)
-                    if (!filtered.length) return null
-                    return (
-                      <div key={p.id}>
-                        <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
-                          <ProviderLogo id={p.id} size={11} /> {p.name}
-                        </div>
-                        {filtered.map((m) => {
-                          const isSel = activeRoute?.provider === p.id && activeRoute?.model === m
-                          return (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => {
-                                setPreferredChat(p.id, m)
-                                void connect(p.id, { model: m })
-                                setModelMenu(false)
-                                setModelSearch('')
-                              }}
-                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left ${isSel ? 'bg-bubble font-medium text-fg' : 'text-muted hover:bg-bubble/60 hover:text-fg'}`}
-                            >
-                              <span className="truncate">{m}</span>
-                              {isSel && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )
-                  })}
-                  {!summaries.experiential?.connected && (
+                  {/* Model Switcher inside composer */}
+                  <div className="relative" ref={modelMenuRef}>
                     <button
                       type="button"
-                      onClick={() => { setModelMenu(false); setSettingsTab('providers'); setPanel('settings') }}
-                      className="w-full rounded-lg border border-dashed border-border px-2.5 py-2 text-left text-[11px] text-muted hover:bg-bubble hover:text-fg"
+                      onClick={() => setModelMenu((o) => !o)}
+                      title="Switch active AI model"
+                      className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-xs text-muted hover:bg-bubble hover:text-fg"
                     >
-                      + Connect Experiential Labs (Claude, DeepSeek, GPT-6 Luna) →
+                      {activeRoute ? (
+                        <>
+                          <ProviderLogo id={activeRoute.provider} size={12} />
+                          <span className="truncate">{formatModelName(activeRoute.model).label}</span>
+                        </>
+                      ) : (
+                        <span>Select model</span>
+                      )}
+                      <ChevronDown size={11} className="shrink-0" />
                     </button>
+
+                    {modelMenu && (
+                      <div className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-border bg-bg p-2 text-xs shadow-xl">
+                        <input
+                          autoFocus
+                          value={modelSearch}
+                          onChange={(e) => setModelSearch(e.target.value)}
+                          placeholder="Search models…"
+                          className="mb-2 w-full rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs outline-none focus:border-muted"
+                        />
+                        <div className="max-h-64 overflow-y-auto space-y-2">
+                          {PROVIDERS.filter((p) => ['gemini', 'claude', 'openai'].includes(p.id) && p.capabilities.includes('chat') && summaries[p.id]?.connected && (!freeOnly || p.id !== 'openai')).map((p) => {
+                            const sum = summaries[p.id]!
+                            const all = sum.models?.length ? sum.models : [sum.model]
+                            const q = modelSearch.trim().toLowerCase()
+                            const filtered = q ? all.filter((m) => m.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) : all.slice(0, 8)
+                            if (!filtered.length) return null
+                            const used = p.limitUnit === 'tokens' ? (sum.usage?.tokens ?? 0) : (sum.usage?.todayRequests ?? 0)
+                            const limit = p.dailyLimit
+                            const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0
+                            const r = 6
+                            const c = 2 * Math.PI * r
+                            return (
+                              <div key={p.id}>
+                                <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <ProviderLogo id={p.id} size={11} /> {p.name}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1.5 font-normal normal-case tabular-nums">
+                                    <svg width="16" height="16" viewBox="0 0 16 16" className="-rotate-90" aria-hidden>
+                                      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
+                                      <circle
+                                        cx="8"
+                                        cy="8"
+                                        r={r}
+                                        fill="none"
+                                        stroke={pct > 85 ? '#f59e0b' : '#34d399'}
+                                        strokeWidth="2"
+                                        strokeDasharray={c}
+                                        strokeDashoffset={c - (c * (limit ? Math.max(4, pct) : 15)) / 100}
+                                        strokeLinecap="round"
+                                      />
+                                    </svg>
+                                    {limit ? `${used}/${limit} (${pct}%)` : `${sum.usage?.requests ?? 0} req`}
+                                  </span>
+                                </div>
+                                {filtered.map((m) => {
+                                  const isSel = activeRoute?.provider === p.id && activeRoute?.model === m
+                                  const { label, badge } = formatModelName(m)
+                                  return (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      onClick={() => {
+                                        setPreferredChat(p.id, m)
+                                        void connect(p.id, { model: m })
+                                        setModelMenu(false)
+                                        setModelSearch('')
+                                      }}
+                                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left ${isSel ? 'bg-bubble font-medium text-fg' : 'text-muted hover:bg-bubble/60 hover:text-fg'}`}
+                                    >
+                                      <span className="truncate">{label}</span>
+                                      <span className="flex shrink-0 items-center gap-1.5">
+                                        {badge && <span className="rounded px-1.5 py-0.5 text-[10px] bg-bubble text-muted">{badge}</span>}
+                                        {isSel && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={!micOk}
+                    onClick={toggleHandsFree}
+                    title={prefs.handsFree ? 'Hands-free on' : 'Hands-free off'}
+                    className={`flex h-7 w-7 items-center justify-center rounded-md transition ${prefs.handsFree ? 'bg-bubble text-fg' : 'text-muted hover:bg-bubble hover:text-fg'} disabled:opacity-40`}
+                  >
+                    <Headphones size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Voice input"
+                    disabled={!micOk || streaming}
+                    title={micOk ? 'Speak your message' : 'Speech recognition unavailable'}
+                    onClick={startMic}
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-bubble hover:text-fg disabled:opacity-40"
+                  >
+                    <Mic size={15} />
+                  </button>
+                  {streaming ? (
+                    <div className="flex items-center gap-1">
+                      {(text.trim() || images.length > 0) && (
+                        <button aria-label="Queue message" title="Add to queue" onClick={() => submit()} className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-fg"><ArrowUp size={14} /></button>
+                      )}
+                      <button aria-label="Stop" onClick={stop} className="flex h-7 w-7 items-center justify-center rounded-full bg-fg text-bg"><Square size={12} /></button>
+                    </div>
+                  ) : (
+                    <button aria-label="Send" onClick={() => submit()} disabled={!text.trim() && images.length === 0} className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-fg disabled:opacity-35"><ArrowUp size={14} /></button>
                   )}
                 </div>
               </div>
-            )}
-          </div>
-
-          {/* Provider Usage & Quota Progress Bars (Antigravity-style) */}
-          {Object.keys(summaries).length > 0 && (
-            <div className="relative ml-auto">
-              {(() => {
-                const activeMeta = PROVIDERS.find((p) => p.id === activeRoute?.provider)
-                const activeSum = activeRoute ? summaries[activeRoute.provider] : undefined
-                const used = activeMeta?.limitUnit === 'tokens' ? (activeSum?.usage?.tokens ?? 0) : (activeSum?.usage?.todayRequests ?? 0)
-                const limit = activeMeta?.dailyLimit ?? null
-                const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0
-                return (
-                  <button
-                    type="button"
-                    onClick={() => setUsageOpen((o) => !o)}
-                    className="inline-flex h-6 items-center gap-2 rounded-md border border-border bg-panel px-2 text-[11px] text-fg hover:bg-bubble"
-                    title="View provider usage & remaining free limits"
-                  >
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    <span className="tabular-nums">
-                      {limit ? `${used.toLocaleString()} / ${limit.toLocaleString()}` : `${activeSum?.usage?.requests ?? 0} req`}
-                    </span>
-                    {limit && (
-                      <span className="h-1.5 w-12 overflow-hidden rounded-full bg-border">
-                        <span className={`block h-full rounded-full ${pct > 85 ? 'bg-amber-400' : 'bg-emerald-500'}`} style={{ width: `${Math.max(used > 0 ? 6 : 2, pct)}%` }} />
-                      </span>
-                    )}
-                  </button>
-                )
-              })()}
-
-              {usageOpen && (
-                <div className="absolute bottom-full right-0 z-40 mb-2 w-72 rounded-xl border border-border bg-panel p-3 text-xs shadow-2xl">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="font-semibold text-fg">Free-Tier Usage &amp; Limits</span>
-                    <button type="button" onClick={() => { setUsageOpen(false); setSettingsTab('providers'); setPanel('settings') }} className="text-[11px] text-muted underline hover:text-fg">Settings</button>
-                  </div>
-                  <div className="space-y-2.5">
-                    {PROVIDERS.filter((p) => summaries[p.id]?.connected).map((p) => {
-                      const s = summaries[p.id]!
-                      const used = p.limitUnit === 'tokens' ? (s.usage?.tokens ?? 0) : (s.usage?.todayRequests ?? 0)
-                      const limit = p.dailyLimit
-                      const left = limit ? Math.max(0, limit - used) : null
-                      const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0
-                      return (
-                        <div key={p.id} className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-fg">
-                              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                              <ProviderLogo id={p.id} size={12} /> {p.name}
-                            </span>
-                            <span className="tabular-nums text-[10px] text-muted">
-                              {limit ? `${left?.toLocaleString()} left` : `${s.usage?.requests ?? 0} req`}
-                            </span>
-                          </div>
-                          {limit !== null && (
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
-                              <div className={`h-full rounded-full ${pct > 85 ? 'bg-amber-400' : 'bg-emerald-500'}`} style={{ width: `${Math.max(used > 0 ? 4 : 0, pct)}%` }} />
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
           )}
-          {!micOk && <span>Voice input needs Chrome, Edge or Safari.</span>}
         </div>
       </div>
     </main>

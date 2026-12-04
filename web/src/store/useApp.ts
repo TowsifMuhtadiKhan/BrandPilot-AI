@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import { nanoid } from 'nanoid'
 import { type ProviderConfig, isConfigured, streamChat, systemPrompt, titleFrom, type ChatMsg } from '@/ai/provider'
 import type { Task } from '@/tasks/types'
@@ -92,6 +92,7 @@ export interface PosterDraft {
   id: string
   title: string
   layout?: 'bold_bottom' | 'minimal_center' | 'top_banner' | 'clean_frame'
+  platform?: 'square' | 'facebook' | 'story' | 'instagram_portrait' | 'linkedin'
   prompt: string
   headline: string
   subtext: string
@@ -104,6 +105,14 @@ export interface PosterDraft {
   busy: boolean
   err: string | null
   needCf: boolean
+  jobId?: string | null
+  stage?: number
+  stageLabel?: string
+  progress?: number
+  seed?: number | null
+  qualityScore?: number | null
+  qualityNotes?: string | null
+  versionId?: string | null
 }
 
 interface State {
@@ -130,6 +139,8 @@ interface State {
   settingsTab: 'general' | 'providers' | 'social'
   setSettingsTab: (t: 'general' | 'providers' | 'social') => void
   streamingThreadId: string | null
+  queuedMessages: { id: string; threadId: string; text: string; images?: string[]; createdAt: number }[]
+  removeQueuedMessage: (id: string) => void
   tasks: Task[]
   prefs: Prefs
   taskPanel: { open: boolean; width: number }
@@ -207,6 +218,8 @@ export const useApp = create<State>()(
       composerImages: [],
       editingPosterId: null,
       posterDrafts: {},
+      queuedMessages: [],
+      removeQueuedMessage: (id) => set((s) => ({ queuedMessages: s.queuedMessages.filter((q) => q.id !== id) })),
       setEditingPoster: (editingPosterId) => set({ editingPosterId }),
       upsertPosterDraft: (id, patch) =>
         set((s) => ({
@@ -536,6 +549,12 @@ export const useApp = create<State>()(
         if (!threadId) threadId = get().newChat()
         const tid = threadId
         const now = Date.now()
+        if (get().streamingThreadId) {
+          set((s) => ({
+            queuedMessages: [...s.queuedMessages, { id: nanoid(8), threadId: tid, text, ...(images?.length ? { images } : {}), createdAt: now }],
+          }))
+          return
+        }
         set((s) => ({
           messages: [...s.messages, { id: nanoid(10), threadId: tid, role: 'user', content: text, ...(images?.length ? { images } : {}), createdAt: now }],
           threads: s.threads.map((t) =>
@@ -582,17 +601,91 @@ export const useApp = create<State>()(
           ...msgs.map((m) => ({ role: m.role, content: m.content, ...(m.images?.length ? { images: m.images } : {}) })),
         ]
         controller = new AbortController()
+        let pendingChunk = ''
+        let flushTimer: ReturnType<typeof setTimeout> | null = null
+        const flush = () => {
+          flushTimer = null
+          if (!pendingChunk) return
+          const batch = pendingChunk
+          pendingChunk = ''
+          set((s) => ({ messages: s.messages.map((m) => (m.id === aid ? { ...m, content: m.content + batch } : m)) }))
+        }
         try {
           for await (const chunk of streamChat(get().provider, history, controller.signal)) {
-            set((s) => ({ messages: s.messages.map((m) => (m.id === aid ? { ...m, content: m.content + chunk } : m)) }))
+            pendingChunk += chunk
+            if (!flushTimer) flushTimer = setTimeout(flush, 80)
           }
+          if (flushTimer) clearTimeout(flushTimer)
+          flush()
         } catch (e) {
+          if (flushTimer) clearTimeout(flushTimer)
+          flush()
           if ((e as Error).name !== 'AbortError') {
             set((s) => ({ messages: s.messages.map((m) => (m.id === aid ? { ...m, error: (e as Error).message } : m)) }))
           }
         } finally {
           controller = null
+          const lastUserText = msgs[msgs.length - 1]?.content ?? ''
+          const wantsImage =
+            (/\b(generate|create|make|need|want|give|draw|design|show)\b/i.test(lastUserText) &&
+              /\b(image|poster|banner|flyer|graphic|visual|picture)\b/i.test(lastUserText)) ||
+            /->/.test(lastUserText)
+          const assistantMsg = get().messages.find((m) => m.id === aid)
+          if (
+            wantsImage &&
+            assistantMsg &&
+            !assistantMsg.error &&
+            !assistantMsg.content.includes('"poster_studio"') &&
+            !assistantMsg.content.includes('"question_card"') &&
+            !/\n\s*1\.\s+[^\n?]+\?/.test(assistantMsg.content)
+          ) {
+            const recentContext = msgs
+              .slice(-4)
+              .map((m) => m.content)
+              .join(' ')
+              .replace(/\s+/g, ' ')
+              .slice(0, 260)
+            const banglaQuoted = assistantMsg.content.match(/"([\u0980-\u09FF][^"\n]{2,80})"/)?.[1] ?? ''
+            const quoted = banglaQuoted || (assistantMsg.content.match(/"([^"\n]{4,80})"/)?.[1] ?? '')
+            const replyExcerpt = assistantMsg.content
+              .replace(/```[\s\S]*?```/g, '')
+              .replace(/[#*_`]/g, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 260)
+            const palette = /blue|cyan/i.test(recentContext)
+              ? '#38bdf8'
+              : /red|coral/i.test(recentContext)
+                ? '#f43f5e'
+                : /purple|violet/i.test(recentContext)
+                  ? '#a855f7'
+                  : /gold|yellow|amber/i.test(recentContext)
+                    ? '#f59e0b'
+                    : '#22c55e'
+            const brandLabel = project?.name ? ` for brand "${project.name}"` : ''
+            const sceneSubject = replyExcerpt || lastUserText
+            const cardPayload = JSON.stringify({
+              type: 'poster_studio',
+              title: quoted || project?.name || 'Custom Visual',
+              layout: 'clean_frame',
+              imagePrompt: `${lastUserText}${brandLabel}. Visual concept & context: ${sceneSubject}`,
+              headline: quoted || project?.name || '',
+              subtext: '',
+              cta: '',
+              brandColor: palette,
+            })
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === aid ? { ...m, content: `${m.content}\n\n\`\`\`brandpilot-card\n${cardPayload}\n\`\`\`` } : m,
+              ),
+            }))
+          }
           set((s) => ({ streamingThreadId: null, threads: s.threads.map((t) => (t.id === threadId ? { ...t, updatedAt: Date.now() } : t)) }))
+          const next = get().queuedMessages[0]
+          if (next) {
+            set((s) => ({ queuedMessages: s.queuedMessages.slice(1) }))
+            void get().send(next.text, next.images)
+          }
         }
       },
       stop: () => controller?.abort(),
@@ -600,6 +693,14 @@ export const useApp = create<State>()(
     {
       name: 'brandpilot-ai-v1',
       version: 2,
+      storage: createJSONStorage(() => ({
+        getItem: (name) => localStorage.getItem(name),
+        setItem: (name, value) => {
+          if (controller) return
+          try { localStorage.setItem(name, value) } catch { /* quota */ }
+        },
+        removeItem: (name) => localStorage.removeItem(name),
+      })),
       migrate: (state) => {
         const st = state as { projects?: Project[] }
         return { ...st, projects: (st.projects ?? []).map((p) => withFiles(p)) } as never

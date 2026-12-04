@@ -19,6 +19,23 @@ export function ProviderLogo({ id, size = 20 }: { id: ProviderId; size?: number 
     )
   }
 
+  if (id === 'claude') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#d97757" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9" />
+      </svg>
+    )
+  }
+
+  if (id === 'modelscope') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M4 8l4-4M4 16l4 4M20 8l-4-4M20 16l-4 4" />
+        <rect x="8" y="8" width="8" height="8" rx="2" />
+      </svg>
+    )
+  }
+
   if (id === 'experiential') {
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

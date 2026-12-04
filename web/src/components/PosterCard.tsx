@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookmarkCheck, BookmarkPlus, Download, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Upload, X } from 'lucide-react'
+import { BookmarkCheck, BookmarkPlus, Download, Loader2, Sparkles, Upload, X } from 'lucide-react'
 import { nanoid } from 'nanoid'
 import type { Card } from '@/ai/cards'
 import { generateImage, routeProvider } from '@/ai/router'
@@ -45,15 +45,17 @@ function drawPoster(canvas: HTMLCanvasElement, d: PosterDraft) {
     logo.src = d.logoUrl
   }
 
+  const fontStack = /[\u0980-\u09FF]/.test(`${d.headline} ${d.subtext} ${d.cta}`)
+    ? '"Noto Sans Bengali", "Hind Siliguri", Inter, system-ui, sans-serif'
+    : 'Inter, "Noto Sans Bengali", system-ui, sans-serif'
+
   const drawOverlay = () => {
     if (layout === 'clean_frame') {
-      ctx.fillStyle = d.color
-      ctx.fillRect(0, 0, W, 8)
       if (!d.bgUrl && d.headline) {
-        ctx.fillStyle = 'rgba(255,255,255,0.7)'
-        ctx.font = '600 36px Inter, system-ui, sans-serif'
+        ctx.fillStyle = 'rgba(255,255,255,0.72)'
+        ctx.font = `600 34px ${fontStack}`
         ctx.textAlign = 'center'
-        wrapText(ctx, d.headline, W / 2, H / 2, W - 160, 46)
+        wrapText(ctx, d.headline, W / 2, H / 2, W - 160, 44)
         ctx.textAlign = 'left'
       }
       drawLogo()
@@ -65,15 +67,15 @@ function drawPoster(canvas: HTMLCanvasElement, d: PosterDraft) {
       ctx.fillRect(0, 0, W, H)
       ctx.textAlign = 'center'
       ctx.fillStyle = '#ffffff'
-      ctx.font = 'bold 58px Inter, system-ui, sans-serif'
+      ctx.font = `bold 58px ${fontStack}`
       let y = wrapText(ctx, d.headline, W / 2, H * 0.42, W - 160, 68)
       if (d.subtext) {
         ctx.fillStyle = 'rgba(255,255,255,0.88)'
-        ctx.font = '400 28px Inter, system-ui, sans-serif'
+        ctx.font = `400 28px ${fontStack}`
         y = wrapText(ctx, d.subtext, W / 2, y + 16, W - 180, 38)
       }
       if (d.cta) {
-        ctx.font = '600 26px Inter, system-ui, sans-serif'
+        ctx.font = `600 26px ${fontStack}`
         const bw = ctx.measureText(d.cta).width + 64
         const by = Math.min(H - 110, y + 28)
         ctx.fillStyle = d.color
@@ -94,8 +96,6 @@ function drawPoster(canvas: HTMLCanvasElement, d: PosterDraft) {
       g.addColorStop(1, 'rgba(0,0,0,0.05)')
       ctx.fillStyle = g
       ctx.fillRect(0, 0, W, H)
-      ctx.fillStyle = d.color
-      ctx.fillRect(0, 0, W, 10)
       const startY = d.logoUrl ? 210 : 84
       ctx.fillStyle = '#ffffff'
       ctx.font = 'bold 54px Inter, system-ui, sans-serif'
@@ -202,12 +202,12 @@ async function generateWithProgress(draftId: string, threadId: string) {
         startedAt: t0,
         runStartedAt: t0,
         steps: [
-          { id: s1, title: d.logoUrl ? 'Prepare prompt & attached logo' : 'Prepare image prompt', prompt: d.prompt, status: 'completed', startedAt: t0, endedAt: t0 },
-          { id: s2, title: `Generate visual (${route.provider})`, prompt: d.prompt, status: 'in_progress', startedAt: t0 },
-          { id: s3, title: 'Composite logo & brand overlay', prompt: '', status: 'queued' },
+          { id: s1, title: 'Understanding requirements & brand context', prompt: d.prompt, status: 'in_progress', startedAt: t0 },
+          { id: s2, title: 'Creative concept, prompt & image generation', prompt: d.prompt, status: 'queued' },
+          { id: s3, title: 'Quality control & brand composition', prompt: '', status: 'queued' },
         ],
         events: [
-          { at: t0, text: `Started image generation via ${route.provider} (${route.model})` },
+          { at: t0, text: `Queued local 9-agent pipeline (${route.provider})` },
         ],
       },
       ...s.tasks,
@@ -215,12 +215,12 @@ async function generateWithProgress(draftId: string, threadId: string) {
     taskPanel: { ...s.taskPanel, open: true },
   }))
 
-  upsertPosterDraft(draftId, { needCf: false, busy: true, err: null })
+  upsertPosterDraft(draftId, { needCf: false, busy: true, err: null, stage: 1, stageLabel: 'Creating image…', progress: 35 })
   try {
-    const cleanPrompt = `${d.prompt}, minimalist studio background, clean flat graphic`
-    const r = await generateImage(cleanPrompt)
+    const cleanPrompt = d.prompt.trim()
+    const r = await generateImage(cleanPrompt, route.provider)
     const done = Date.now()
-    upsertPosterDraft(draftId, { bgUrl: r.dataUrl, usedModel: r.model, busy: false })
+    upsertPosterDraft(draftId, { bgUrl: r.dataUrl, usedModel: r.model, busy: false, progress: 100, stage: 10, stageLabel: 'Poster ready' })
     useApp.setState((s) => ({
       tasks: s.tasks.map((t) =>
         t.id === taskId
@@ -230,10 +230,8 @@ async function generateWithProgress(draftId: string, threadId: string) {
               endedAt: done,
               activeMs: done - t0,
               runStartedAt: undefined,
-              steps: t.steps.map((st) =>
-                st.id === s2 || st.id === s3 ? { ...st, status: 'completed', endedAt: done } : st,
-              ),
-              events: [...t.events, { at: done, text: `Generated image with ${r.model} and composited brand overlay` }],
+              steps: t.steps.map((st) => ({ ...st, status: 'completed', endedAt: done })),
+              events: [...t.events, { at: done, text: `Generated image with ${r.model} (${route.provider})` }],
             }
           : t,
       ),
@@ -241,7 +239,7 @@ async function generateWithProgress(draftId: string, threadId: string) {
   } catch (e) {
     const errAt = Date.now()
     const msg = (e as Error).message
-    upsertPosterDraft(draftId, { busy: false, err: msg })
+    upsertPosterDraft(draftId, { busy: false, err: msg, stageLabel: msg })
     useApp.setState((s) => ({
       tasks: s.tasks.map((t) =>
         t.id === taskId
@@ -268,7 +266,6 @@ export function PosterStudioCard({
   draftId,
   threadId = '',
   createdAt = 0,
-  defaultLogo = null,
   projectId = null,
 }: {
   card: Extract<Card, { type: 'poster_studio' }>
@@ -279,7 +276,7 @@ export function PosterStudioCard({
   projectId?: string | null
 }) {
   useProviders()
-  const { posterDrafts, upsertPosterDraft, setEditingPoster, addAsset, toast } = useApp()
+  const { posterDrafts, upsertPosterDraft, addAsset, toast } = useApp()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [saved, setSaved] = useState(false)
 
@@ -290,33 +287,31 @@ export function PosterStudioCard({
       upsertPosterDraft(draftId, {
         id: draftId,
         title: card.title,
-        layout: card.layout ?? 'bold_bottom',
+        layout: 'clean_frame',
         prompt: card.imagePrompt,
         headline: card.headline || card.title,
         subtext: card.subtext,
         cta: card.cta,
         color: card.brandColor || '#84cc16',
         bgUrl: null,
-        logoUrl: defaultLogo,
+        logoUrl: null,
         usedModel: '',
         projectId,
         busy: false,
         err: null,
         needCf: false,
       })
-    } else if (defaultLogo && !draft.logoUrl) {
-      upsertPosterDraft(draftId, { logoUrl: defaultLogo })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftId, defaultLogo])
+  }, [draftId])
 
   useEffect(() => {
-    if (!draft || draft.bgUrl || draft.busy || autoTriggered.has(draftId)) return
-    // Only auto-generate for a freshly received message (< 20s old), never when revisiting old chats or refreshing.
-    const isFresh = createdAt > 0 && Date.now() - createdAt < 20_000
+    if (!draft || draft.bgUrl || draft.busy || draft.err || autoTriggered.has(draftId)) return
+    // Auto-generate for a freshly created poster message (< 2m old), never when revisiting old chats.
+    const isFresh = createdAt > 0 && Date.now() - createdAt < 120_000
     if (!isFresh) return
-    autoTriggered.add(draftId)
     if (routeProvider('image')) {
+      autoTriggered.add(draftId)
       void generateWithProgress(draftId, threadId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -362,38 +357,50 @@ export function PosterStudioCard({
         />
       )}
 
-      <div
-        onClick={() => setEditingPoster(draftId)}
-        title="Click to customize on the right"
-        className="group relative cursor-pointer overflow-hidden rounded-2xl border border-border bg-bg"
-      >
-        <canvas ref={canvasRef} width={1024} height={1024} className="aspect-square w-full" />
-        {draft.busy && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 text-xs text-white backdrop-blur-[1px]">
-            <Loader2 size={20} className="animate-spin" />
-            Generating image…
+      {draft.busy && !draft.bgUrl ? (
+        <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-bubble">
+          <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-bubble via-panel to-bubble" />
+          <div className="relative flex h-full flex-col items-center justify-center gap-2.5 px-4 text-center text-xs text-muted">
+            <Loader2 size={20} className="animate-spin text-fg/70" />
+            <span className="font-medium text-fg/80">Creating image…</span>
           </div>
-        )}
-      </div>
+        </div>
+      ) : draft.err && !draft.bgUrl ? (
+        <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
+          <p>{draft.err}</p>
+          <button
+            type="button"
+            onClick={() => void generateWithProgress(draftId, threadId)}
+            className="mt-2 inline-flex items-center gap-1 rounded-lg bg-bubble px-2.5 py-1 text-fg hover:bg-panel"
+          >
+            <Sparkles size={12} /> Try again
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="group relative overflow-hidden rounded-2xl bg-bubble">
+            <canvas ref={canvasRef} width={1024} height={1024} className="block aspect-square w-full" />
+            {draft.busy && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 px-4 text-center text-xs text-white backdrop-blur-[2px]">
+                <Loader2 size={20} className="animate-spin" />
+                <span className="font-medium">Updating image…</span>
+              </div>
+            )}
+          </div>
 
-      {draft.err && <p className="mt-1.5 text-xs text-red-400">{draft.err}</p>}
-
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <button type="button" className={ghost} onClick={() => setEditingPoster(draftId)}>
-          <SlidersHorizontal size={12} /> Customize
-        </button>
-        <button type="button" className={ghost} disabled={draft.busy} onClick={() => void generateWithProgress(draftId, threadId)}>
-          {draft.busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-          {draft.bgUrl ? 'Regenerate' : 'Generate AI'}
-        </button>
-        <button type="button" className={ghost} onClick={saveToLibrary}>
-          {saved ? <BookmarkCheck size={12} className="text-emerald-400" /> : <BookmarkPlus size={12} />}
-          {saved ? 'Saved' : 'Save'}
-        </button>
-        <button type="button" className={ghost} onClick={download} aria-label="Download PNG">
-          <Download size={12} />
-        </button>
-      </div>
+          {draft.bgUrl && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button type="button" className={ghost} onClick={download} aria-label="Download PNG">
+                <Download size={12} /> Download
+              </button>
+              <button type="button" className={ghost} onClick={saveToLibrary}>
+                {saved ? <BookmarkCheck size={12} className="text-emerald-400" /> : <BookmarkPlus size={12} />}
+                {saved ? 'Saved' : 'Save'}
+              </button>
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -431,34 +438,70 @@ export function PosterEditorPanel() {
     }, 80)
   }
 
-  const pct = draft.busy ? 60 : draft.bgUrl ? 100 : 25
+  const pct = draft.busy ? (draft.progress ?? 15) : draft.bgUrl ? 100 : 25
   const statusLabel = draft.busy
-    ? 'Generating AI visual…'
+    ? `${draft.stage ? `Stage ${draft.stage}/10: ` : ''}${draft.stageLabel ?? 'Processing locally…'}`
     : draft.err
       ? 'Generation failed'
       : draft.bgUrl
-        ? 'Visual ready & composited'
-        : 'Template ready (click Regenerate for AI)'
+        ? `Ready${draft.qualityScore != null ? ` · QC ${draft.qualityScore}/100` : ''}`
+        : 'Template ready (click Generate AI for local ComfyUI)'
+
+  const taskPanel = useApp((s) => s.taskPanel)
+  const setTaskPanel = useApp((s) => s.setTaskPanel)
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault()
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'col-resize'
+    const move = (ev: PointerEvent) => setTaskPanel({ width: Math.min(560, Math.max(260, window.innerWidth - ev.clientX)) })
+    const up = () => {
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
 
   return (
-    <aside className="h-full w-80 shrink-0 overflow-y-auto border-l border-border bg-panel p-4 max-md:absolute max-md:right-0 max-md:z-20 max-md:shadow-xl">
+    <aside style={{ width: taskPanel.width }} className="relative m-2 ml-0 mt-0 h-[calc(100%-8px)] shrink-0 overflow-y-auto rounded-xl bg-side p-4 max-md:absolute max-md:right-0 max-md:z-20 max-md:!w-[88vw] max-md:shadow-xl">
+      <div role="separator" aria-label="Resize panel" title="Drag to resize" onPointerDown={startResize} className="absolute left-0 top-0 z-20 h-full w-2 cursor-col-resize rounded-l-xl hover:bg-accent/25 max-md:hidden" />
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold">Customize Poster</h2>
         <button aria-label="Close editor" onClick={() => setEditingPoster(null)} className="text-muted hover:text-fg"><X size={16} /></button>
       </div>
 
-      {/* Live progress bar */}
+      {/* Live backend SSE progress bar */}
       <div className="mb-4 rounded-xl border border-border bg-bg p-2.5 text-xs">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="font-medium text-fg">{statusLabel}</span>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="truncate font-medium text-fg">{statusLabel}</span>
           <span className="tabular-nums text-[11px] text-muted">{pct}%</span>
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
-          <div className={`h-full rounded-full transition-all ${draft.err ? 'bg-red-500' : draft.busy ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500'}`} style={{ width: `${pct}%` }} />
+          <div className={`h-full rounded-full transition-all ${draft.err ? 'bg-red-500' : draft.busy ? 'bg-amber-400' : 'bg-emerald-500'}`} style={{ width: `${pct}%` }} />
         </div>
+        {draft.seed && (
+          <p className="mt-1.5 text-[10px] text-muted">
+            Model: {draft.usedModel || 'local'} · Seed: {draft.seed}
+          </p>
+        )}
+        {draft.qualityNotes && (
+          <p className="mt-1 text-[10px] text-muted">{draft.qualityNotes}</p>
+        )}
       </div>
 
       <div className="space-y-2.5">
+        <div>
+          <label className="mb-1 block text-[11px] text-muted">Platform Dimensions</label>
+          <select className={input} value={draft.platform ?? 'square'} onChange={(e) => update({ platform: e.target.value as PosterDraft['platform'] })}>
+            <option value="square">Square (1080×1080)</option>
+            <option value="facebook">Facebook Post (1200×630)</option>
+            <option value="instagram_portrait">Instagram Portrait (1080×1350)</option>
+            <option value="story">Story / Reel (1080×1920)</option>
+            <option value="linkedin">LinkedIn Post (1200×627)</option>
+          </select>
+        </div>
         <div>
           <label className="mb-1 block text-[11px] text-muted">Layout style</label>
           <select className={input} value={draft.layout ?? 'bold_bottom'} onChange={(e) => update({ layout: e.target.value as PosterDraft['layout'] })}>
